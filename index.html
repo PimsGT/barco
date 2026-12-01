@@ -39,11 +39,52 @@
       box-sizing: border-box;
       margin: 0 auto;
     }
-    #relatorio-print tr,
+    #relatorio-print .pdf-linha-tabela,
     #relatorio-print .pdf-bloco-assinaturas,
     #relatorio-print .pdf-item-categoria {
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    #relatorio-print .pdf-grade-tabela {
+      width: 100%;
+      font-size: 10px;
+    }
+    #relatorio-print .pdf-linha-tabela {
+      display: grid;
+      grid-template-columns: 8mm minmax(0, 1fr) 38mm 30mm 28mm;
+      align-items: stretch;
+    }
+    #relatorio-print .pdf-celula-tabela {
+      min-width: 0;
+      padding: 2mm 1.5mm;
+      border-right: 1px solid #cbd5e1;
+      overflow-wrap: anywhere;
+    }
+    #relatorio-print .pdf-linha-tabela > :last-child {
+      border-right: 0;
+    }
+    #relatorio-print .pdf-linha-cabecalho {
+      background: #e2e8f0;
+      color: #1e293b;
+      font-weight: 700;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    #relatorio-print .pdf-linha-item {
+      border-bottom: 1px solid #cbd5e1;
+    }
+    #relatorio-print .pdf-linha-item:nth-child(even) {
+      background: #f8fafc;
+    }
+    #relatorio-print .pdf-linha-total {
+      grid-template-columns: 1fr 28mm;
+      background: #f1f5f9;
+      border-top: 2px solid #94a3b8;
+      font-weight: 700;
+    }
+    #relatorio-print .pdf-rotulo-total {
+      padding: 2mm 1.5mm;
+      text-align: right;
+      border-right: 1px solid #cbd5e1;
     }
 
     @media print {
@@ -239,24 +280,20 @@
 
     <div class="mb-6">
       <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">Detalhamento de Itens e Transferências de Acerto</h2>
-      <table class="w-full text-left text-xs border border-slate-300 border-collapse">
-        <thead>
-          <tr class="bg-slate-200 text-slate-800 border-b border-slate-300">
-            <th class="p-2 border-r border-slate-300 w-10 text-center">Nº</th>
-            <th class="p-2 border-r border-slate-300">Descrição do Item / Lançamento</th>
-            <th class="p-2 border-r border-slate-300 w-48">Categoria</th>
-            <th class="p-2 border-r border-slate-300 w-28 text-center">Titular Responsável</th>
-            <th class="p-2 text-right w-32">Valor (R$)</th>
-          </tr>
-        </thead>
-        <tbody id="doc-tabela-corpo"></tbody>
-        <tfoot>
-          <tr class="bg-slate-100 font-bold border-t-2 border-slate-400">
-            <td colspan="4" class="p-2 text-right border-r border-slate-300">INVESTIMENTO TOTAL EM BENS DA EMBARCAÇÃO:</td>
-            <td id="doc-tabela-total" class="p-2 text-right font-mono"></td>
-          </tr>
-        </tfoot>
-      </table>
+      <div class="pdf-grade-tabela border border-slate-300">
+        <div class="pdf-linha-tabela pdf-linha-cabecalho">
+          <div class="pdf-celula-tabela text-center">Nº</div>
+          <div class="pdf-celula-tabela">Descrição do Item / Lançamento</div>
+          <div class="pdf-celula-tabela">Categoria</div>
+          <div class="pdf-celula-tabela text-center">Titular Responsável</div>
+          <div class="pdf-celula-tabela text-right">Valor (R$)</div>
+        </div>
+        <div id="doc-tabela-corpo"></div>
+        <div class="pdf-linha-tabela pdf-linha-total">
+          <div class="pdf-rotulo-total">INVESTIMENTO TOTAL EM BENS DA EMBARCAÇÃO:</div>
+          <div id="doc-tabela-total" class="pdf-celula-tabela text-right font-mono"></div>
+        </div>
+      </div>
     </div>
 
     <div class="pt-12 mt-12 border-t border-slate-300 text-xs text-slate-600 pdf-bloco-assinaturas">
@@ -706,13 +743,13 @@
 
       const ordenados = [...res.validos].sort((a, b) => b.valor - a.valor);
       document.getElementById("doc-tabela-corpo").innerHTML = ordenados.map((g, idx) => `
-        <tr class="border-b border-slate-300 ${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}">
-          <td class="p-2 border-r border-slate-300 text-center text-slate-500">${idx + 1}</td>
-          <td class="p-2 border-r border-slate-300 font-medium text-slate-900">${g.item}</td>
-          <td class="p-2 border-r border-slate-300 text-slate-600">${g.categoria}</td>
-          <td class="p-2 border-r border-slate-300 text-center font-semibold text-slate-800">${g.pessoa}</td>
-          <td class="p-2 text-right font-mono font-medium">${formatBRL(g.valor)}</td>
-        </tr>
+        <div class="pdf-linha-tabela pdf-linha-item">
+          <div class="pdf-celula-tabela text-center text-slate-500">${idx + 1}</div>
+          <div class="pdf-celula-tabela font-medium text-slate-900">${g.item}</div>
+          <div class="pdf-celula-tabela text-slate-600">${g.categoria}</div>
+          <div class="pdf-celula-tabela text-center font-semibold text-slate-800">${g.pessoa}</div>
+          <div class="pdf-celula-tabela text-right font-mono font-medium">${formatBRL(g.valor)}</div>
+        </div>
       `).join("");
 
       document.getElementById("doc-tabela-total").innerText = formatBRL(res.totalBarco);
@@ -730,7 +767,7 @@
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: {
           mode: ['css', 'legacy'],
-          avoid: ['tr', '.pdf-bloco-assinaturas', '.pdf-item-categoria']
+          avoid: ['.pdf-linha-tabela', '.pdf-bloco-assinaturas', '.pdf-item-categoria']
         }
       };
 
