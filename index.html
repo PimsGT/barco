@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Barco Compartilhado — Gastos de Fausto e Leonardo</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Biblioteca para conversão e download direto do PDF no celular e PC -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -701,99 +701,286 @@
     function gerarRelatorioPDF() {
       const agora = new Date();
       const dataFormatada = agora.toLocaleDateString("pt-BR") + " às " + agora.toLocaleTimeString("pt-BR", { hour: '2-digit', minute: '2-digit' });
-      document.getElementById("doc-data-emissao").innerText = dataFormatada;
-
       const res = calcularResumoFinanceiro();
 
-      document.getElementById("doc-total-fausto").innerText = formatBRL(res.fausto);
-      document.getElementById("doc-perc-fausto").innerText = `${res.percFausto.toFixed(1)}%`;
-      document.getElementById("doc-total-leo").innerText = formatBRL(res.leo);
-      document.getElementById("doc-perc-leo").innerText = `${res.percLeo.toFixed(1)}%`;
+      try {
+        const jsPDF = window.jspdf && window.jspdf.jsPDF;
+        if (!jsPDF) throw new Error("Biblioteca jsPDF indisponível.");
 
-      document.getElementById("doc-total-geral").innerText = formatBRL(res.totalBarco);
-      document.getElementById("doc-cota-individual").innerText = formatBRL(res.cota);
+        const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+        if (typeof pdf.autoTable !== "function") throw new Error("Plugin de tabela do PDF indisponível.");
 
-      document.getElementById("doc-status-acerto").innerHTML = res.credor
-        ? `<strong>Parecer de Compensação:</strong> Para equalização das participações em 50,00%, <strong>${res.devedor}</strong> apresenta débito compensatório de <strong>${formatBRL(res.diff)}</strong> perante <strong>${res.credor}</strong>, ou deverá assumir novos dispêndios no montante acumulado de <strong>${formatBRL(res.diff * 2)}</strong> em bens para o barco.`
-        : `<strong>Parecer de Compensação:</strong> As contas encontram-se rigorosamente equalizadas (50,00% cada coproprietário).`;
-
-      const totaisPorCategoria = {};
-      res.comprasReais.forEach(g => {
-        totaisPorCategoria[g.categoria] = (totaisPorCategoria[g.categoria] || 0) + g.valor;
-      });
-      const categoriasRelatorio = Object.entries(totaisPorCategoria)
-        .map(([categoria, valor]) => ({
-          categoria,
-          valor,
-          perc: res.totalBarco > 0 ? (valor / res.totalBarco) * 100 : 0
-        }))
-        .sort((a, b) => b.valor - a.valor);
-
-      document.getElementById("doc-lista-categorias").innerHTML = categoriasRelatorio.map(c => `
-        <div class="pdf-item-categoria rounded-lg border border-slate-200 bg-slate-50 p-2">
-          <div class="flex justify-between gap-2 text-[10px] font-medium">
-            <span class="truncate text-slate-800">${c.categoria}</span>
-            <span class="shrink-0 font-mono text-slate-600">${formatBRL(c.valor)} · ${c.perc.toFixed(1)}%</span>
-          </div>
-          <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-            <div class="h-full rounded-full bg-emerald-500" style="width: ${Math.min(100, Math.max(0, c.perc))}%"></div>
-          </div>
-        </div>
-      `).join("") || '<p class="text-xs text-slate-500">Sem gastos por categoria.</p>';
-
-      const ordenados = [...res.validos].sort((a, b) => b.valor - a.valor);
-      document.getElementById("doc-tabela-corpo").innerHTML = ordenados.map((g, idx) => `
-        <div class="pdf-linha-tabela pdf-linha-item">
-          <div class="pdf-celula-tabela text-center text-slate-500">${idx + 1}</div>
-          <div class="pdf-celula-tabela font-medium text-slate-900">${g.item}</div>
-          <div class="pdf-celula-tabela text-slate-600">${g.categoria}</div>
-          <div class="pdf-celula-tabela text-center font-semibold text-slate-800">${g.pessoa}</div>
-          <div class="pdf-celula-tabela text-right font-mono font-medium">${formatBRL(g.valor)}</div>
-        </div>
-      `).join("");
-
-      document.getElementById("doc-tabela-total").innerText = formatBRL(res.totalBarco);
-
-      showToast("Gerando arquivo PDF...");
-
-      const elemento = document.getElementById("relatorio-print");
-      elemento.style.display = "block";
-
-      const opcoes = {
-        margin: [10, 10, 15, 10],
-        filename: `Relatorio_Barco_${agora.toISOString().slice(0, 10)}.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: {
-          mode: ['css', 'legacy'],
-          avoid: ['.pdf-linha-tabela', '.pdf-bloco-assinaturas', '.pdf-item-categoria']
-        }
-      };
-
-      html2pdf().set(opcoes).from(elemento).toPdf().get('pdf').then(pdf => {
-        const totalPaginas = pdf.internal.getNumberOfPages();
         const larguraPagina = pdf.internal.pageSize.getWidth();
         const alturaPagina = pdf.internal.pageSize.getHeight();
+        const margem = 14;
+        const larguraConteudo = larguraPagina - margem * 2;
+        const formatarPDF = valor => formatBRL(valor).replace(/\u00a0/g, " ");
+        const cor = {
+          verde: [5, 150, 105],
+          verdeEscuro: [4, 120, 87],
+          verdeClaro: [236, 253, 245],
+          azulClaro: [239, 246, 255],
+          tinta: [15, 23, 42],
+          texto: [51, 65, 85],
+          secundaria: [100, 116, 139],
+          borda: [203, 213, 225],
+          trilho: [226, 232, 240],
+          branco: [255, 255, 255]
+        };
 
+        pdf.setProperties({
+          title: "Relatório de Prestação de Contas - Barco Compartilhado",
+          subject: "Investimentos, categorias e detalhamento de gastos",
+          author: "Barco Compartilhado",
+          creator: "Sistema de Gestão Financeira de Copropriedade"
+        });
+
+        // Cabeçalho do documento
+        pdf.setFillColor(...cor.verdeEscuro);
+        pdf.roundedRect(margem, 12, larguraConteudo, 24, 2, 2, "F");
+        pdf.setTextColor(...cor.branco);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(15);
+        pdf.text("RELATÓRIO DE PRESTAÇÃO DE CONTAS", margem + 5, 21);
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(8);
+        pdf.text("BARCO COMPARTILHADO  |  FAUSTO TOMAZINI E LEONARDO MATTOS DE AGUIAR", margem + 5, 29);
+        pdf.setFontSize(7.5);
+        pdf.text(`EMITIDO: ${dataFormatada}`, larguraPagina - margem - 5, 21, { align: "right" });
+
+        // Cartões de aportes, alinhados em duas colunas
+        const yCartoes = 42;
+        const espacamentoCartoes = 6;
+        const larguraCartao = (larguraConteudo - espacamentoCartoes) / 2;
+        const desenharCartaoSocio = (x, nome, saldo, percentual, fundo) => {
+          pdf.setFillColor(...fundo);
+          pdf.setDrawColor(...cor.borda);
+          pdf.roundedRect(x, yCartoes, larguraCartao, 29, 2, 2, "FD");
+          pdf.setTextColor(...cor.texto);
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(8);
+          pdf.text(nome, x + 4, yCartoes + 6);
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(7);
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text("Saldo líquido aportado", x + 4, yCartoes + 12);
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(12);
+          pdf.setTextColor(...cor.tinta);
+          pdf.text(formatarPDF(saldo), x + 4, yCartoes + 20);
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(8);
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text(`${percentual.toFixed(1)}% do investimento`, x + 4, yCartoes + 26);
+        };
+        desenharCartaoSocio(margem, "FAUSTO TOMAZINI", res.fausto, res.percFausto, cor.verdeClaro);
+        desenharCartaoSocio(margem + larguraCartao + espacamentoCartoes, "LEONARDO MATTOS DE AGUIAR", res.leo, res.percLeo, cor.azulClaro);
+
+        // Resumo financeiro em três colunas alinhadas
+        const yResumo = 76;
+        const alturaResumo = 27;
+        pdf.setFillColor(248, 250, 252);
+        pdf.setDrawColor(...cor.borda);
+        pdf.roundedRect(margem, yResumo, larguraConteudo, alturaResumo, 2, 2, "FD");
+        const largurasResumo = [56, 48, larguraConteudo - 104];
+        let xResumo = margem;
+        const textoAcerto = res.credor
+          ? `${res.devedor} deve pagar ${formatarPDF(res.diff)} a ${res.credor}`
+          : "Contas equilibradas";
+        [
+          ["INVESTIMENTO EM BENS", formatarPDF(res.totalBarco)],
+          ["COTA IGUALITÁRIA (50%)", formatarPDF(res.cota)],
+          ["ACERTO ENTRE SÓCIOS", textoAcerto]
+        ].forEach(([rotulo, valor], indice) => {
+          if (indice > 0) {
+            pdf.setDrawColor(...cor.borda);
+            pdf.line(xResumo, yResumo + 4, xResumo, yResumo + alturaResumo - 4);
+          }
+          const larguraColuna = largurasResumo[indice];
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(6.8);
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text(rotulo, xResumo + 4, yResumo + 8);
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(indice === 2 ? 8.2 : 10);
+          pdf.setTextColor(...cor.tinta);
+          pdf.text(String(valor), xResumo + 4, yResumo + 17, { maxWidth: larguraColuna - 8 });
+          xResumo += larguraColuna;
+        });
+
+        // Gráfico de barras: rótulo e etiqueta de valor ocupam posições fixas
+        const totaisPorCategoria = {};
+        res.comprasReais.forEach(g => {
+          totaisPorCategoria[g.categoria] = (totaisPorCategoria[g.categoria] || 0) + Number(g.valor || 0);
+        });
+        const categorias = Object.entries(totaisPorCategoria)
+          .map(([categoria, valor]) => ({
+            categoria,
+            valor,
+            perc: res.totalBarco > 0 ? (valor / res.totalBarco) * 100 : 0
+          }))
+          .sort((a, b) => b.valor - a.valor);
+
+        let y = 111;
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(11);
+        pdf.setTextColor(...cor.tinta);
+        pdf.text("GASTOS POR CATEGORIA", margem, y);
+        pdf.setDrawColor(...cor.borda);
+        pdf.line(margem, y + 2.5, larguraPagina - margem, y + 2.5);
+        y += 7;
+
+        if (!categorias.length) {
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(9);
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text("Ainda não há gastos ativos por categoria.", margem, y + 5);
+          y += 14;
+        } else {
+          const alturaLinhaGrafico = 15;
+          const larguraEtiqueta = 58;
+          categorias.forEach(c => {
+            if (y + alturaLinhaGrafico > alturaPagina - 23) {
+              pdf.addPage();
+              y = 18;
+              pdf.setFont("helvetica", "bold");
+              pdf.setFontSize(10);
+              pdf.setTextColor(...cor.tinta);
+              pdf.text("GASTOS POR CATEGORIA (CONTINUAÇÃO)", margem, y);
+              pdf.setDrawColor(...cor.borda);
+              pdf.line(margem, y + 2.5, larguraPagina - margem, y + 2.5);
+              y += 7;
+            }
+
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(9);
+            pdf.setTextColor(...cor.texto);
+            pdf.text(String(c.categoria), margem + 1, y + 5.5, { maxWidth: larguraConteudo - larguraEtiqueta - 8 });
+
+            const xEtiqueta = larguraPagina - margem - larguraEtiqueta;
+            pdf.setFillColor(...cor.verdeClaro);
+            pdf.setDrawColor(167, 243, 208);
+            pdf.roundedRect(xEtiqueta, y, larguraEtiqueta, 8, 2, 2, "FD");
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(7.8);
+            pdf.setTextColor(...cor.verdeEscuro);
+            pdf.text(`${formatarPDF(c.valor)}  |  ${c.perc.toFixed(1)}%`, xEtiqueta + larguraEtiqueta / 2, y + 5.2, { align: "center" });
+
+            const yBarra = y + 9.5;
+            pdf.setFillColor(...cor.trilho);
+            pdf.roundedRect(margem, yBarra, larguraConteudo, 3.8, 1.5, 1.5, "F");
+            const larguraBarra = larguraConteudo * Math.min(100, Math.max(0, c.perc)) / 100;
+            if (larguraBarra > 0) {
+              pdf.setFillColor(...cor.verde);
+              pdf.roundedRect(margem, yBarra, Math.max(2, larguraBarra), 3.8, 1.5, 1.5, "F");
+            }
+            y += alturaLinhaGrafico;
+          });
+        }
+
+        // Tabela vetorial: AutoTable mantém cada registro unido e repete o cabeçalho
+        if (y + 34 > alturaPagina - 22) {
+          pdf.addPage();
+          y = 18;
+        }
+        y += 3;
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(11);
+        pdf.setTextColor(...cor.tinta);
+        pdf.text("DETALHAMENTO DE ITENS E TRANSFERÊNCIAS", margem, y);
+
+        const linhasTabela = [...res.validos]
+          .sort((a, b) => b.valor - a.valor)
+          .map((g, indice) => [String(indice + 1), String(g.item || ""), String(g.categoria || ""), String(g.pessoa || ""), formatarPDF(g.valor)]);
+
+        pdf.autoTable({
+          startY: y + 4,
+          margin: { left: margem, right: margem, top: 14, bottom: 21 },
+          tableWidth: larguraConteudo,
+          head: [["Nº", "Item / descrição", "Categoria", "Quem pagou", "Valor (R$)"]],
+          body: linhasTabela,
+          foot: [["", "", "", "INVESTIMENTO TOTAL EM BENS", formatarPDF(res.totalBarco)]],
+          showHead: "everyPage",
+          showFoot: "lastPage",
+          rowPageBreak: "avoid",
+          theme: "grid",
+          styles: {
+            font: "helvetica",
+            fontSize: 8,
+            cellPadding: 2,
+            overflow: "linebreak",
+            valign: "middle",
+            textColor: cor.texto,
+            lineColor: cor.borda,
+            lineWidth: 0.2
+          },
+          headStyles: {
+            fillColor: [226, 232, 240],
+            textColor: [30, 41, 59],
+            fontStyle: "bold",
+            fontSize: 8
+          },
+          footStyles: {
+            fillColor: [241, 245, 249],
+            textColor: [15, 23, 42],
+            fontStyle: "bold"
+          },
+          columnStyles: {
+            0: { cellWidth: 9, halign: "center" },
+            1: { cellWidth: 72 },
+            2: { cellWidth: 36 },
+            3: { cellWidth: 30, halign: "center" },
+            4: { cellWidth: 35, halign: "right" }
+          },
+          didParseCell: data => {
+            if (data.section === "body" && data.row.index % 2 === 1) {
+              data.cell.styles.fillColor = [248, 250, 252];
+            }
+          }
+        });
+
+        // Assinaturas ficam juntas; se não houver espaço, passam inteiras à próxima página
+        let yAssinaturas = (pdf.lastAutoTable ? pdf.lastAutoTable.finalY : y + 10) + 12;
+        if (yAssinaturas + 21 > alturaPagina - 22) {
+          pdf.addPage();
+          yAssinaturas = 24;
+        }
+        const larguraAssinatura = 66;
+        const centros = [larguraPagina * 0.29, larguraPagina * 0.71];
+        ["FAUSTO TOMAZINI", "LEONARDO MATTOS DE AGUIAR"].forEach((nome, indice) => {
+          pdf.setDrawColor(...cor.secundaria);
+          pdf.line(centros[indice] - larguraAssinatura / 2, yAssinaturas, centros[indice] + larguraAssinatura / 2, yAssinaturas);
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(8);
+          pdf.setTextColor(...cor.tinta);
+          pdf.text(nome, centros[indice], yAssinaturas + 5, { align: "center" });
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(7);
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text("Coproprietário", centros[indice], yAssinaturas + 9, { align: "center" });
+        });
+
+        // Identificação e numeração finais com o total real de páginas
+        const totalPaginas = pdf.internal.getNumberOfPages();
         for (let pagina = 1; pagina <= totalPaginas; pagina++) {
           pdf.setPage(pagina);
-          pdf.setDrawColor(203, 213, 225);
+          pdf.setDrawColor(...cor.borda);
           pdf.setLineWidth(0.2);
-          pdf.line(10, alturaPagina - 11, larguraPagina - 10, alturaPagina - 11);
+          pdf.line(margem, alturaPagina - 15, larguraPagina - margem, alturaPagina - 15);
+          pdf.setFont("helvetica", "normal");
           pdf.setFontSize(7);
-          pdf.setTextColor(100, 116, 139);
-          pdf.text(`Barco Compartilhado | Prestação de Contas | Emitido: ${dataFormatada}`, 10, alturaPagina - 6);
-          pdf.text(`Página ${pagina} de ${totalPaginas}`, larguraPagina - 10, alturaPagina - 6, { align: 'right' });
+          pdf.setTextColor(...cor.secundaria);
+          pdf.text(`Barco Compartilhado | Prestação de Contas | Emitido: ${dataFormatada}`, margem, alturaPagina - 8);
+          pdf.text(`Página ${pagina} de ${totalPaginas}`, larguraPagina - margem, alturaPagina - 8, { align: "right" });
         }
-      }).save().then(() => {
-        elemento.style.display = "none";
+
+        pdf.save(`Relatorio_Barco_${agora.toISOString().slice(0, 10)}.pdf`);
         showToast("PDF baixado com sucesso!");
-      }).catch(err => {
+      } catch (err) {
         console.error("Erro ao gerar PDF:", err);
-        window.print();
-        elemento.style.display = "none";
-      });
+        showToast("Não foi possível gerar o PDF. Verifique a conexão e tente novamente.");
+        alert("Erro ao gerar o relatório PDF. Confira a conexão com a internet e tente novamente.");
+      }
     }
 
     function exportarExcel() {
